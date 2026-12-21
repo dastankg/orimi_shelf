@@ -216,13 +216,18 @@ async def handle_file(message: Message, bot: Bot, state: FSMContext):
         try:
             relative_path = await download_file(file_url, file_name)
 
-            await save_file_to_post(
+            result = await save_file_to_post(
                 shop["id"],
                 relative_path,
                 latitude=location["latitude"],
                 longitude=location["longitude"],
                 type_photo=type_photo,
             )
+            if not result.get("success"):
+                raise Exception(
+                    f"Бэкенд не сохранил пост для shop_id={shop['id']}: "
+                    f"статус={result.get('status')}, ошибка={result.get('error')}"
+                )
 
             logger.info(f"Файл сохранен: {file_name} для магазина {shop['shop_name']}")
 
