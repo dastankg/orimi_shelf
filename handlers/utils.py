@@ -129,6 +129,9 @@ def check_photo_creation_time(file_path):
 
             time_diff = current_time - photo_time
 
+            logger.info(f"EXIF время: {photo_time}, текущее время: {current_time}, разница: {time_diff}")
+
+
             return time_diff <= timedelta(minutes=5)
 
         else:
@@ -149,6 +152,7 @@ def check_photo_creation_time(file_path):
                     current_time = datetime.now(user_timezone)
 
                     time_diff = current_time - photo_time
+                    logger.info(f"EXIF время: {photo_time}, текущее: {current_time}, разница: {time_diff}")
 
                     return time_diff <= timedelta(minutes=5)
                 else:
