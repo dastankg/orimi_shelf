@@ -9,15 +9,19 @@ from handlers.user_handlers import router as user_router
 from keyboards.menu import set_menu
 from services.logger import logger
 from services.notifaction import setup_scheduler
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
 
 config = load_config()
-
-
+custom_server = TelegramAPIServer.from_base('https://api.telegram.org', is_local=False)
+session = AiohttpSession(api=custom_server)
 async def main():
     logger.info("Starting bot")
 
+
     bot = Bot(
         token=config.tg_bot.token,
+        session=session,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     await set_menu(bot)
