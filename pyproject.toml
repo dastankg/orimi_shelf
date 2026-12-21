@@ -13,6 +13,7 @@ dependencies = [
     "pillow-heif>=0.22.0",
     "python-dotenv>=1.1.0",
     "pytz>=2025.2",
+    "rawpy>=0.28.0",
     "redis>=6.2.0",
 ]
 

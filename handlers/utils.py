@@ -6,10 +6,11 @@ import subprocess
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
-import pillow_heif
 import aiohttp
 import piexif
+import pillow_heif
 import pytz
+import rawpy
 from asgiref.sync import sync_to_async
 from PIL import Image
 
@@ -90,15 +91,19 @@ async def save_user_profile(telegram_id: int, phone_number: str) -> bool:
         return False
 
 
+# Форматы, время съёмки которых читается через exiftool (Pillow их EXIF не читает)
+EXIFTOOL_EXTENSIONS = (".heic", ".heif", ".dng")
+
+
 def check_photo_creation_time(file_path):
     try:
         file_extension = os.path.splitext(file_path.lower())[1]
         user_timezone = pytz.timezone('Asia/Bishkek')
 
-        if file_extension == ".heic":
+        if file_extension in EXIFTOOL_EXTENSIONS:
             metadata = get_heic_metadata(file_path)
             if not metadata:
-                logger.warning(f"Метаданные отсутствуют в HEIC файле: {file_path}")
+                logger.warning(f"Метаданные отсутствуют в {file_extension} файле: {file_path}")
                 return False
 
             date_time_str = None
@@ -108,12 +113,12 @@ def check_photo_creation_time(file_path):
                     break
 
             if not date_time_str:
-                logger.warning(f"Данные о времени создания отсутствуют в HEIC: {file_path}")
+                logger.warning(f"Данные о времени создания отсутствуют в {file_extension}: {file_path}")
                 return False
 
             match = re.match(r"(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})", date_time_str)
             if not match:
-                logger.warning(f"Неизвестный формат даты в HEIC: {date_time_str}")
+                logger.warning(f"Неизвестный формат даты в {file_extension}: {date_time_str}")
                 return False
 
             year, month, day, hour, minute, second = map(int, match.groups())
@@ -204,7 +209,7 @@ async def download_file(file_url: str, filename: str):
                     f.write(await response.read())
 
         file_extension = os.path.splitext(filename.lower())[1]
-        image_extensions = [".jpg", ".jpeg", ".png", ".heic", ".tiff", ".bmp"]
+        image_extensions = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".dng", ".tiff", ".bmp"]
 
         if any(file_extension == ext for ext in image_extensions):
             is_valid = await sync_to_async(check_photo_creation_time)(save_path)
@@ -213,8 +218,11 @@ async def download_file(file_url: str, filename: str):
                     os.remove(save_path)
                 raise Exception("Фото не содержит необходимые метаданные или было сделано более 5 минут назад.")
 
-            if file_extension in ['.heic', '.heif']:
+            if file_extension in [".heic", ".heif"]:
                 new_path = await convert_heic_to_jpeg(save_path)
+                relative_path = f"shelf/{os.path.basename(new_path)}"
+            elif file_extension == ".dng":
+                new_path = await convert_dng_to_jpeg(save_path)
                 relative_path = f"shelf/{os.path.basename(new_path)}"
 
         return relative_path
@@ -329,3 +337,31 @@ async def convert_heic_to_jpeg(heic_path):
     except Exception as e:
         logger.error(f"Ошибка в convert_heic_to_jpeg: {e}")
         raise
+
+
+def _dng_to_jpeg_sync(dng_path: str, jpeg_path: str) -> None:
+    with rawpy.imread(dng_path) as raw:
+        rgb = raw.postprocess(use_camera_wb=True, output_bps=8)
+    Image.fromarray(rgb).save(jpeg_path, "JPEG", quality=95, optimize=True)
+
+
+async def convert_dng_to_jpeg(dng_path: str) -> str:
+    """Конвертирует RAW-файл DNG (iPhone ProRAW и др.) в JPEG и удаляет оригинал."""
+    jpeg_path = os.path.splitext(dng_path)[0] + ".jpg"
+    try:
+        # Декодирование RAW тяжёлое по CPU — выполняем в отдельном потоке, чтобы не блокировать бота
+        await asyncio.to_thread(_dng_to_jpeg_sync, dng_path, jpeg_path)
+
+        if not os.path.exists(jpeg_path) or os.path.getsize(jpeg_path) == 0:
+            raise Exception(f"Не удалось создать JPEG файл: {jpeg_path}")
+
+        logger.info(f"DNG конвертирован через rawpy: {dng_path} -> {jpeg_path}")
+        return jpeg_path
+    except Exception as e:
+        logger.error(f"Ошибка в convert_dng_to_jpeg: {e}")
+        if os.path.exists(jpeg_path):
+            os.remove(jpeg_path)
+        raise
+    finally:
+        if os.path.exists(dng_path):
+            os.remove(dng_path)
