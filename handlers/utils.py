@@ -196,6 +196,51 @@ def get_heic_metadata(file_path):
         return None
 
 
+HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"}
+
+
+def detect_image_extension(file_path: str) -> str | None:
+    """Определяет формат изображения по первым байтам файла, а не по имени."""
+    with open(file_path, "rb") as f:
+        head = f.read(16)
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if head[4:8] == b"ftyp" and head[8:12] in HEIF_BRANDS:
+        return ".heic"
+    if head.startswith((b"II*\x00", b"MM\x00*")):
+        return ".tiff"  # TIFF или DNG (DNG устроен как TIFF)
+    if head.startswith(b"BM"):
+        return ".bmp"
+    return None
+
+
+def fix_extension_by_content(file_path: str) -> str:
+    """Переименовывает файл, если его расширение не совпадает с содержимым.
+
+    Например, Telegram на iOS присылает ProRAW-фото как JPEG, но с именем IMG_0001.DNG.
+    Возвращает актуальный путь к файлу.
+    """
+    base, ext = os.path.splitext(file_path)
+    ext = ext.lower()
+    real_ext = detect_image_extension(file_path)
+    if real_ext is None:
+        return file_path
+    same = {
+        ".jpg": {".jpg", ".jpeg"},
+        ".heic": {".heic", ".heif"},
+        ".tiff": {".tiff", ".tif", ".dng"},
+    }.get(real_ext, {real_ext})
+    if ext in same:
+        return file_path
+
+    new_path = base + real_ext
+    os.rename(file_path, new_path)
+    logger.warning(f"Расширение не совпадает с содержимым: {ext} -> {real_ext}, файл {new_path}")
+    return new_path
+
+
 async def download_file(file_url: str, filename: str):
     try:
         os.makedirs("media/shelf", exist_ok=True)
@@ -212,7 +257,9 @@ async def download_file(file_url: str, filename: str):
                 with open(save_path, "wb") as f:
                     f.write(await response.read())
 
-        file_extension = os.path.splitext(filename.lower())[1]
+        save_path = fix_extension_by_content(save_path)
+        relative_path = f"shelf/{os.path.basename(save_path)}"
+        file_extension = os.path.splitext(save_path.lower())[1]
         image_extensions = [".jpg", ".jpeg", ".png", ".heic", ".heif", ".dng", ".tiff", ".bmp"]
 
         if any(file_extension == ext for ext in image_extensions):
